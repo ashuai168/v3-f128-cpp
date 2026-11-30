@@ -102,9 +102,9 @@ every 60 ticks:
 | Per crossed tick | ~235 ns | ~385 ns |
 
 One cgo call costs about 40 ns of this. The `uint256` port used for
-comparison allocates on every step; an allocation-free exact implementation
-would narrow the gap. A plain `float64` version of the same loop is about 8x
-faster per tick, but loses precision when it subtracts nearly equal prices or
+comparison allocates on every step (9 allocations inside one range, 174 across
+30 ticks). A plain `float64` version of the same loop is about 8x faster per
+tick, but loses precision when it subtracts nearly equal prices or
 liquidities.
 
 ## Test
