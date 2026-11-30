@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 )
 
 const prec = 256
@@ -170,5 +171,46 @@ func TestSwapEmptyNetStopsAtAdjacentBoundary(t *testing.T) {
 			// guards against are off by 1e-3 or more.
 			assertWithin(t, tc.name, got, want, 1e-9)
 		})
+	}
+}
+
+// A swap that ends inside the current range must stop there instead of walking
+// the remaining initialized ticks. Walking keeps the output unchanged, so the
+// test compares cost: with 200 initialized ticks on each side, tickLimit=1000
+// must cost about the same as tickLimit=1.
+func TestSwapEndingInRangeDoesNotWalkTicks(t *testing.T) {
+	net := NewLiqNet(FromFloat64(1e18), FromFloat64(1e18), 60)
+	t.Cleanup(net.Free)
+	const L = 1e21
+	for i := -200; i < 200; i++ {
+		net.UpdateLiquidity(i*60, (i+1)*60, FromFloat64(L*(1+0.5*math.Sin(float64(i)))))
+	}
+	liq := FromFloat64(L * (1 + 0.5*math.Sin(0)))
+	sqrtPrice := GetSqrtPriceAtTick(30)
+	amountIn := FromFloat64(0.1) // ~3% of the range [0, 60)
+
+	cost := func(isToken1ToToken0 bool, tickLimit int) (time.Duration, float64) {
+		best := time.Duration(math.MaxInt64)
+		var out float64
+		for round := 0; round < 5; round++ {
+			start := time.Now()
+			for i := 0; i < 500; i++ {
+				out = net.Swap(isToken1ToToken0, 30, amountIn, liq, sqrtPrice, tickLimit)
+			}
+			best = min(best, time.Since(start))
+		}
+		return best, out
+	}
+
+	for _, dir := range []bool{false, true} {
+		one, outOne := cost(dir, 1)
+		all, outAll := cost(dir, 1000)
+		if outOne != outAll {
+			t.Fatalf("isToken1ToToken0=%v: output depends on tickLimit: %.17g vs %.17g", dir, outOne, outAll)
+		}
+		if ratio := float64(all) / float64(one); ratio > 3 {
+			t.Fatalf("isToken1ToToken0=%v: tickLimit=1000 costs %.1fx tickLimit=1 (%v vs %v per 500 swaps); the loop walks ticks after the input is used up",
+				dir, ratio, all, one)
+		}
 	}
 }

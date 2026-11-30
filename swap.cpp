@@ -85,8 +85,6 @@ int findGeq(const std::vector<TickLiquidity>& data, int target) {
     return res;
 }
 
-const __float128 EPSILON = 1e-18Q;
-
 // token0 in, token1 out: price moves down through lower initialized ticks.
 double swapToken0ForToken1(const PoolData* v3, int curTick, int tickLimit, __float128 curLiq,
                            __float128 curPrice, __float128 amountIn) {
@@ -112,21 +110,22 @@ double swapToken0ForToken1(const PoolData* v3, int curTick, int tickLimit, __flo
     for (; curLiq > 0 && tickLimit > 0; tickLimit--) {
         __float128 nextTickPrice = getSqrtRatioAtTick(prevTickInfo->tick);
         __float128 sqrtTarget = getToken0TargetPrice(curLiq, curPrice, token0InRemaining);
-        __float128 nextPrice = nextTickPrice < sqrtTarget ? sqrtTarget : nextTickPrice;
-
-        __float128 amountOut = getAmount1ForLiquidity(curPrice, nextPrice, curLiq);
-        __float128 shouldIn = getAmount0ForLiquidity(curPrice, nextPrice, curLiq);
-        token0InRemaining -= shouldIn;
-        token1Out += amountOut;
-
-        curLiq -= prevTickInfo->liqNet;
-        curPrice = nextPrice;
-        if (arrIndex > 0 && token0InRemaining > EPSILON &&
-            fabsq(token0InRemaining - shouldIn) > EPSILON) {
-            prevTickInfo = &v3->liqInfos[--arrIndex];
-        } else {
+        if (nextTickPrice < sqrtTarget) {
+            // The input runs out before the next tick.
+            token1Out += getAmount1ForLiquidity(curPrice, sqrtTarget, curLiq);
             break;
         }
+
+        token0InRemaining -= getAmount0ForLiquidity(curPrice, nextTickPrice, curLiq);
+        token1Out += getAmount1ForLiquidity(curPrice, nextTickPrice, curLiq);
+        curLiq -= prevTickInfo->liqNet;
+        curPrice = nextTickPrice;
+        // Remaining can only drop to <= 0 when the given price lies on the wrong
+        // side of the tick; stop rather than quote with negative input.
+        if (token0InRemaining <= 0 || arrIndex <= 0) {
+            break;
+        }
+        prevTickInfo = &v3->liqInfos[--arrIndex];
     }
     return (double)(token1Out / v3->d1);
 }
@@ -162,21 +161,20 @@ double swapToken1ForToken0(const PoolData* v3, int curTick, int tickLimit, __flo
     for (; curLiq > 0 && tickLimit > 0; tickLimit--) {
         __float128 nextTickPrice = getSqrtRatioAtTick(nextTickInfo->tick);
         __float128 sqrtTarget = getToken1TargetPrice(curLiq, curPrice, token1InRemaining);
-        __float128 nextPrice = nextTickPrice < sqrtTarget ? nextTickPrice : sqrtTarget;
-
-        __float128 amountOut = getAmount0ForLiquidity(curPrice, nextPrice, curLiq);
-        __float128 shouldIn = getAmount1ForLiquidity(curPrice, nextPrice, curLiq);
-        token1InRemaining -= shouldIn;
-        token0Out += amountOut;
-
-        curLiq += nextTickInfo->liqNet;
-        curPrice = nextPrice;
-        if (arrIndex < sizeLen - 1 && token1InRemaining > EPSILON &&
-            fabsq(token1InRemaining - shouldIn) > EPSILON) {
-            nextTickInfo = &v3->liqInfos[++arrIndex];
-        } else {
+        if (sqrtTarget <= nextTickPrice) {
+            // The input runs out before the next tick.
+            token0Out += getAmount0ForLiquidity(curPrice, sqrtTarget, curLiq);
             break;
         }
+
+        token1InRemaining -= getAmount1ForLiquidity(curPrice, nextTickPrice, curLiq);
+        token0Out += getAmount0ForLiquidity(curPrice, nextTickPrice, curLiq);
+        curLiq += nextTickInfo->liqNet;
+        curPrice = nextTickPrice;
+        if (token1InRemaining <= 0 || arrIndex < 0 || arrIndex >= sizeLen - 1) {
+            break;
+        }
+        nextTickInfo = &v3->liqInfos[++arrIndex];
     }
     return (double)(token0Out / v3->d0);
 }
